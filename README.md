@@ -6,6 +6,13 @@ Protocol `0x02` is level-based. The host sends LED brightness `level` values fro
 
 Up to **16 devices** can share one I2C bus using addresses `0x20` to `0x2F`.
 
+## Where to buy
+
+Available from the FREEPOET store:
+
+- [DIY 8×8 LED and Button Board](https://freepoet.co.uk/products/diy-4-4-led-and-button-board)
+- [OpenGrid - Kits](https://freepoet.co.uk/products/opengrid-kits)
+
 ## Supported Boards
 
 | Platform | Boards |
