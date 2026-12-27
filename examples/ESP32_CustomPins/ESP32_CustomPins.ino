@@ -12,7 +12,7 @@ FREEPOET_keypad pad(PAD_GRID_DEFAULT_ADDR, &Wire);
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial) { delay(10); }
+  while (!Serial && millis() < 3000) { delay(10); }  // also run without a serial monitor
 
   Serial.println("FREEPOET_keypad Custom Pins Example");
 

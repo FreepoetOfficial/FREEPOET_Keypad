@@ -1,8 +1,8 @@
 # FREEPOET_keypad Arduino Library
 
-Arduino library for controlling **8x8-Pad** I2C slave devices that implement protocol **0x02**. Each device exposes a 16x8 matrix of **128 LEDs** and **128 keys** over a register-based I2C interface.
+Arduino library for controlling **8x8-Pad** I2C slave devices (protocol **0x02** or **0x03**). Each device exposes a 16x8 matrix of **128 LEDs** and **128 keys** over a register-based I2C interface.
 
-Protocol `0x02` is level-based. The host sends LED brightness `level` values from `0` to `15`, and the device maps those levels to local grayscale RGB output. The preferred APIs in this library therefore use `level`, packed block transfers, and buffered `show` semantics.
+The protocol is level-based. The host sends LED brightness `level` values from `0` to `15`, and the device maps those levels to local grayscale RGB output. The preferred APIs in this library therefore use `level`, packed block transfers, and buffered `show` semantics.
 
 Up to **16 devices** can share one I2C bus using addresses `0x20` to `0x2F`.
 
@@ -45,14 +45,7 @@ Available from the FREEPOET store:
 
 ## Dependencies
 
-This library has **no external Library Manager dependency**.
-
-- `Wire` is part of the Arduino core on supported boards.
-- Users do not need to install any extra library for `FREEPOET_keypad` itself.
-- If you later add a third-party library dependency, declare it in `library.properties` with `depends=` so Arduino IDE / Library Manager can offer installation help.
-
-This statement applies only to the published host-side library in this folder.
-The root firmware project in this repository is a different target and does use `Adafruit NeoPixel` for direct LED driving.
+None beyond `Wire`, which is part of the Arduino core on every supported board.
 
 ## Wiring
 
@@ -69,17 +62,18 @@ Connect the 8x8-Pad device to your board's I2C bus:
 
 | Board | SDA | SCL |
 |-------|-----|-----|
-| Arduino Uno / Nano / Mega | A4 | A5 |
+| Arduino Uno / Nano | A4 | A5 |
+| Arduino Mega 2560 | 20 | 21 |
 | Arduino Uno R4 | A4 (D18) | A5 (D19) |
 | Arduino Nano Every | A4 | A5 |
 | ESP32 | GPIO 21 | GPIO 22 |
 | ESP32-S3 | GPIO 8 | GPIO 9 |
 | ESP32-C3 | GPIO 8 | GPIO 9 |
-| ESP32-C6 | GPIO 6 | GPIO 7 |
+| ESP32-C6 | GPIO 23 | GPIO 22 |
 | ESP8266 | GPIO 4 (D2) | GPIO 5 (D1) |
 | RP2040 / RP2350 | GPIO 4 | GPIO 5 |
 
-On ESP32 and RP2040/RP2350 boards you can use `begin(sdaPin, sclPin)` to choose custom I2C pins.
+These are the Arduino core defaults for the common development boards; other modules can differ. On ESP32 and RP2040/RP2350 boards you can use `begin(sdaPin, sclPin)` to choose custom I2C pins.
 
 ## I2C Pull-Ups Required
 
@@ -105,7 +99,8 @@ Address = 0x20 + ((GPIO11 << 3) | (GPIO10 << 2) | (GPIO9 << 1) | GPIO8)
 
 ## Protocol Notes
 
-- Protocol version is currently `0x02`
+- Protocols `0x02` and `0x03` are supported; `isProtocolSupported()` checks the connected device
+- `readKeyBitmap()`, `readLastError()` and `readErrorCount()` need protocol `0x03`
 - LED/key index mapping is `keyIndex = x * 8 + y`
 - Preferred LED brightness range is `0..15`
 - `set` commands only update the device target buffer
@@ -162,6 +157,9 @@ bool begin(int sdaPin, int sclPin)
 uint8_t readProtocolVersion()
 uint8_t readDeviceAddress()
 uint16_t readKeyCount()
+bool isProtocolSupported()
+bool readLastError(uint8_t &error)        // protocol 0x03
+bool readErrorCount(uint32_t &count)      // protocol 0x03
 ```
 
 ### Preferred LED APIs
@@ -197,6 +195,17 @@ bool readKey(uint8_t keyIndex, bool &pressed)
 bool readKeyXY(uint8_t x, uint8_t y, bool &pressed)
 uint8_t readKeyBlock(uint8_t startKey, uint8_t count, uint8_t *results)
 bool readAllKeys(uint8_t results[128])
+bool readKeyBitmap(uint8_t bitmap[16])    // protocol 0x03
+static bool bitmapIsPressed(const uint8_t *bitmap, uint8_t keyIndex)
+```
+
+With protocol `0x03`, prefer `readKeyBitmap()`: it reads every key in one 16-byte transaction instead of four 32-byte ones.
+
+```cpp
+uint8_t bitmap[PAD_GRID_KEY_BITMAP_BYTES];
+if (keypad.readKeyBitmap(bitmap) && FREEPOET_keypad::bitmapIsPressed(bitmap, 0)) {
+  Serial.println("Key 0 pressed!");
+}
 ```
 
 ### Utility
@@ -239,7 +248,7 @@ Column 15 :  120    121    122    123    124    125    126    127
 | **ReadKeys** | Poll key states one by one |
 | **KeyToLED** | Light the LED under each pressed key |
 | **ToggleKeys** | Toggle LED on or off with each key press |
-| **RainbowAnimation** | Packed full-frame grayscale animation |
+| **RainbowAnimation** | Scrolling packed full-frame grayscale animation |
 | **BrightnessWave** | Pulsing brightness wave using packed writes |
 | **ColumnChase** | Column-by-column chase animation |
 | **KeyBlockRead** | Efficient block read of 32 keys at a time |
@@ -277,6 +286,8 @@ if (!keypad.readKey(0, pressed)) {
 }
 ```
 
+An I2C success only means the bytes arrived. With protocol `0x03`, `readLastError()` and `readErrorCount()` also show commands the device rejected.
+
 Common failure causes:
 - Wrong I2C address
 - Wiring issue (SDA/SCL swapped, missing pull-ups)
@@ -289,17 +300,6 @@ This library is released under the MIT License.
 
 See `LICENSE` in this folder for the full text.
 
-## Release Notes
-
-- Current release: `2.1.0`
-- Protocol target: `0x02`
-- External dependency: none
-- Core dependency: Arduino `Wire`
-
-Repository note: the top-level firmware project still depends on `Adafruit NeoPixel`, but that dependency is not required by this `FREEPOET_keypad` Arduino library package.
-
-If you publish this library to a public repository or Arduino Library Manager later, update `library.properties:url` and the maintainer information before tagging the release.
-
 ## Package Contents
 
 - `src/` public library source
@@ -307,6 +307,6 @@ If you publish this library to a public repository or Arduino Library Manager la
 - `library.properties` Arduino library metadata
 - `keywords.txt` Arduino IDE syntax highlighting
 - `CHANGELOG.md` release history
-- `DEPENDENCIES.md` dependency policy and install behavior
+- `DEPENDENCIES.md` dependency policy
 - `RELEASE_CHECKLIST.md` pre-release checklist
 - `LICENSE` license text

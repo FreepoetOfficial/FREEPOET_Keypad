@@ -3,14 +3,15 @@
  * @brief Arduino library for controlling 8x8-Pad I2C slave devices.
  *
  * Each 8x8-Pad device has a 16x8 matrix of 128 keys and 128 grayscale LEDs.
- * Communication uses the protocol 0x02 register-based I2C interface.
+ * Communication uses the register-based I2C interface, protocol 0x02 or 0x03.
  *
  * Default MCU I2C pins:
- *   Uno / Nano / Mega / Nano Every: SDA=A4, SCL=A5
+ *   Uno / Nano / Nano Every: SDA=A4, SCL=A5
+ *   Mega 2560: SDA=20, SCL=21
  *   Uno R4: SDA=A4(D18), SCL=A5(D19)
  *   ESP32: SDA=GPIO21, SCL=GPIO22
  *   ESP32-S3 / ESP32-C3: SDA=GPIO8, SCL=GPIO9
- *   ESP32-C6: SDA=GPIO6, SCL=GPIO7
+ *   ESP32-C6: SDA=GPIO23, SCL=GPIO22
  *   ESP8266: SDA=GPIO4(D2), SCL=GPIO5(D1)
  *   RP2040 / RP2350: SDA=GPIO4, SCL=GPIO5
  *
@@ -39,8 +40,9 @@
 #define PAD_GRID_COLS                     16
 #define PAD_GRID_KEY_COUNT                128
 
-/// Protocol version implemented by the current firmware manual
-#define PAD_GRID_PROTOCOL_VERSION         0x02
+/// Newest protocol version this library knows, and the oldest it works with
+#define PAD_GRID_PROTOCOL_VERSION         0x03
+#define PAD_GRID_PROTOCOL_VERSION_MIN     0x02
 
 /// Maximum counts for protocol block transfers
 #define PAD_GRID_KEY_BLOCK_MAX            32
@@ -49,6 +51,7 @@
 #define PAD_GRID_LEVEL_BLOCK_PACKED_MAX   58
 #define PAD_GRID_PACKED_BLOCK_BYTES       32
 #define PAD_GRID_PACKED_FRAME_BYTES       64
+#define PAD_GRID_KEY_BITMAP_BYTES         16
 
 // ---------- Register addresses ----------
 
@@ -56,6 +59,8 @@
 #define REG_DEVICE_ADDRESS     0x01
 #define REG_KEY_COUNT_L        0x02
 #define REG_KEY_COUNT_H        0x03
+#define REG_LAST_ERROR         0x04  // protocol 0x03
+#define REG_ERROR_COUNT        0x05  // protocol 0x03
 
 #define REG_LED_SET_PIXEL      0x10
 #define REG_LED_SET_PIXEL_SHOW 0x11
@@ -71,6 +76,7 @@
 
 #define REG_KEY_READ_ONE       0x20
 #define REG_KEY_READ_BLOCK     0x21
+#define REG_KEY_READ_BITMAP    0x22  // protocol 0x03
 
 // ---------- Class ----------
 
@@ -101,9 +107,15 @@ public:
 
   /**
    * @brief Read protocol version from device.
-    * @return Protocol version (e.g., 0x02), or 0 on failure.
+   * @return Protocol version (e.g., 0x03), or 0 on failure.
    */
   uint8_t readProtocolVersion();
+
+  /**
+   * @brief Check that the device speaks a protocol this library supports.
+   * @return true for protocol 0x02 and 0x03, false otherwise or on failure.
+   */
+  bool isProtocolSupported();
 
   /**
    * @brief Read the device's own I2C address register.
@@ -116,6 +128,25 @@ public:
    * @return Key count (e.g., 128), or 0 on failure.
    */
   uint16_t readKeyCount();
+
+  /**
+   * @brief Read the device's last error code. Requires protocol 0x03.
+   *
+   * An I2C ACK only confirms that bytes arrived; the device reports rejected
+   * commands here. 0 = none, 1 = bad length, 2 = bad value, 3 = unknown
+   * register, 4 = receive overflow.
+   * @param error Output: error code.
+   * @return true on successful I2C transaction.
+   */
+  bool readLastError(uint8_t &error);
+
+  /**
+   * @brief Read the number of rejected commands since power-up.
+   *        Requires protocol 0x03.
+   * @param count Output: error count.
+   * @return true on successful I2C transaction.
+   */
+  bool readErrorCount(uint32_t &count);
 
   // ---------- LED Control ----------
 
@@ -184,7 +215,7 @@ public:
    * @param r Red (0..255).
    * @param g Green (0..255).
    * @param b Blue (0..255).
-    * @return true on success. RGB is quantized to a grayscale level.
+   * @return true on success. RGB is quantized to a grayscale level.
    */
   bool setPixelShow(uint8_t keyIndex, uint8_t r, uint8_t g, uint8_t b);
 
@@ -253,6 +284,24 @@ public:
    */
   bool readAllKeys(uint8_t results[PAD_GRID_KEY_COUNT]);
 
+  /**
+   * @brief Read all 128 keys as one 16-byte bitmap. Requires protocol 0x03.
+   *
+   * Much faster than readAllKeys(): one short transaction, and every key comes
+   * from the same scan. Use bitmapIsPressed() to test a key.
+   * @param bitmap Output buffer of 16 bytes.
+   * @return true on successful I2C transaction.
+   */
+  bool readKeyBitmap(uint8_t bitmap[PAD_GRID_KEY_BITMAP_BYTES]);
+
+  /**
+   * @brief Test one key in a bitmap from readKeyBitmap().
+   * @param bitmap Bitmap of 16 bytes.
+   * @param keyIndex Key index (0..127).
+   * @return true if the key is pressed.
+   */
+  static bool bitmapIsPressed(const uint8_t *bitmap, uint8_t keyIndex);
+
   // ---------- Utility ----------
 
   /**
@@ -309,7 +358,7 @@ public:
   uint8_t getAddress() const { return _addr; }
 
   /**
-    * @brief Scan the I2C bus for all FREEPOET_keypad devices (0x20..0x2F).
+   * @brief Scan the I2C bus for all FREEPOET_keypad devices (0x20..0x2F).
    * @param foundAddrs Output array (at least 16 elements).
    * @return Number of devices found.
    */
@@ -325,7 +374,7 @@ private:
 
   bool writeCmd(const uint8_t *data, uint8_t len, bool sendStop = true);
   bool readReg(uint8_t reg, uint8_t *buf, uint8_t len);
-  bool readRegWithParam(const uint8_t *cmd, uint8_t cmdLen, uint8_t *buf, uint8_t readLen);
+  bool readCommand(const uint8_t *cmd, uint8_t cmdLen, uint8_t *buf, uint8_t readLen);
 };
 
 using PadGrid8x8 = FREEPOET_keypad;
