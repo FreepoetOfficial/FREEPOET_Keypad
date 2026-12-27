@@ -2,6 +2,19 @@
 
 All notable changes to this library are documented in this file.
 
+## 2.2.0 - Unreleased
+
+- Added support for 8x8-Pad protocol `0x03`; `0x02` devices keep working.
+- Added `readKeyBitmap()` and `bitmapIsPressed()` for reading all keys in one short transaction (protocol `0x03`).
+- Added `isProtocolSupported()`, `readLastError()` and `readErrorCount()`.
+- `PAD_GRID_PROTOCOL_VERSION` is now `0x03`. Sketches that compare it with `readProtocolVersion()` should call `isProtocolSupported()` instead.
+- Added the `PadGrid8x8.h` compatibility header that the README already described.
+- Fixed a short I2C response leaking into the next read.
+- Fixed brightness jumps in the BrightnessWave example.
+- KeyToLED and ToggleKeys now send one packed frame instead of 128 single writes.
+- Examples no longer wait forever for a serial monitor.
+- Corrected the default I2C pins for Mega 2560 and ESP32-C6 in the documentation.
+
 ## 2.1.0 - 2026-04-09
 
 - Renamed the published Arduino library package to `FREEPOET_keypad`.

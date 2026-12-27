@@ -9,7 +9,7 @@ FREEPOET_keypad pad;
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial) { delay(10); }
+  while (!Serial && millis() < 3000) { delay(10); }  // also run without a serial monitor
 
   Serial.println("FREEPOET_keypad ReadKeys Example");
   if (!pad.begin()) {

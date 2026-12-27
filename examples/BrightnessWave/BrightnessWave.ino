@@ -11,21 +11,14 @@ uint16_t phase = 0;
 uint8_t levels[PAD_GRID_KEY_COUNT];
 uint8_t packed[PAD_GRID_PACKED_FRAME_BYTES];
 
-// Simple sine-like wave using integer math (0..255 output)
-uint8_t waveBrightness(uint16_t angle) {
-  // angle: 0..255 maps to 0..2*PI
-  // Approximate with triangle wave for simplicity
-  if (angle < 64)  return angle * 4;
-  if (angle < 192) return (128 - (int16_t)angle + 64) * 4 / 2 + 128;
-  // Actually let's just use a simple approach:
-  // Map 0..255 to a smooth-ish 0->255->0 curve
-  if (angle < 128) return angle * 2;
-  return (255 - angle) * 2;
+// Triangle wave: angle 0..255 rises from 0 to 254, then falls back to 0.
+uint8_t waveBrightness(uint8_t angle) {
+  return (angle < 128) ? angle * 2 : (255 - angle) * 2;
 }
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial) { delay(10); }
+  while (!Serial && millis() < 3000) { delay(10); }  // also run without a serial monitor
 
   Serial.println("FREEPOET_keypad Brightness Wave Example");
   if (!pad.begin()) {

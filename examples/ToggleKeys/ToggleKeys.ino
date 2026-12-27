@@ -13,7 +13,7 @@ bool ledState[PAD_GRID_KEY_COUNT];
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial) { delay(10); }
+  while (!Serial && millis() < 3000) { delay(10); }  // also run without a serial monitor
 
   Serial.println("FREEPOET_keypad Toggle Keys Example");
   if (!pad.begin()) {
@@ -51,9 +51,13 @@ void loop() {
   }
 
   if (changed) {
+    uint8_t levels[PAD_GRID_KEY_COUNT];
+    uint8_t packed[PAD_GRID_PACKED_FRAME_BYTES];
     for (uint8_t i = 0; i < PAD_GRID_KEY_COUNT; i++) {
-      pad.setLevel(i, ledState[i] ? 10 : 0);
+      levels[i] = ledState[i] ? 10 : 0;
     }
+    FREEPOET_keypad::packLevels(levels, PAD_GRID_KEY_COUNT, packed);
+    pad.setFullFrame(packed);
     pad.showLeds();
   }
 

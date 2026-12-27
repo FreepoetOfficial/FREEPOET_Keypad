@@ -3,11 +3,12 @@
  * @brief Implementation of the FREEPOET_keypad Arduino library.
  *
  * Default MCU I2C pins:
- *   Uno / Nano / Mega / Nano Every: SDA=A4, SCL=A5
+ *   Uno / Nano / Nano Every: SDA=A4, SCL=A5
+ *   Mega 2560: SDA=20, SCL=21
  *   Uno R4: SDA=A4(D18), SCL=A5(D19)
  *   ESP32: SDA=GPIO21, SCL=GPIO22
  *   ESP32-S3 / ESP32-C3: SDA=GPIO8, SCL=GPIO9
- *   ESP32-C6: SDA=GPIO6, SCL=GPIO7
+ *   ESP32-C6: SDA=GPIO23, SCL=GPIO22
  *   ESP8266: SDA=GPIO4(D2), SCL=GPIO5(D1)
  *   RP2040 / RP2350: SDA=GPIO4, SCL=GPIO5
  */
@@ -44,9 +45,9 @@ bool FREEPOET_keypad::begin(int sdaPin, int sclPin) {
 #if defined(ESP32) || defined(ESP8266)
     _wire->begin(sdaPin, sclPin);
 #elif defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350)
-  _wire->setSDA(sdaPin);
-  _wire->setSCL(sclPin);
-  _wire->begin();
+    _wire->setSDA(sdaPin);
+    _wire->setSCL(sclPin);
+    _wire->begin();
 #else
     // Platforms that do not support custom SDA/SCL at runtime
     (void)sdaPin;
@@ -68,6 +69,12 @@ uint8_t FREEPOET_keypad::readProtocolVersion() {
   return val;
 }
 
+bool FREEPOET_keypad::isProtocolSupported() {
+  const uint8_t version = readProtocolVersion();
+  return version >= PAD_GRID_PROTOCOL_VERSION_MIN &&
+         version <= PAD_GRID_PROTOCOL_VERSION;
+}
+
 uint8_t FREEPOET_keypad::readDeviceAddress() {
   uint8_t val = 0;
   readReg(REG_DEVICE_ADDRESS, &val, 1);
@@ -79,6 +86,18 @@ uint16_t FREEPOET_keypad::readKeyCount() {
   if (!readReg(REG_KEY_COUNT_L, &lo, 1)) return 0;
   if (!readReg(REG_KEY_COUNT_H, &hi, 1)) return 0;
   return ((uint16_t)hi << 8) | lo;
+}
+
+bool FREEPOET_keypad::readLastError(uint8_t &error) {
+  return readReg(REG_LAST_ERROR, &error, 1);
+}
+
+bool FREEPOET_keypad::readErrorCount(uint32_t &count) {
+  uint8_t raw[4];
+  if (!readReg(REG_ERROR_COUNT, raw, sizeof(raw))) return false;
+  count = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
+          ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
+  return true;
 }
 
 // ============================================================
@@ -193,7 +212,7 @@ bool FREEPOET_keypad::readKey(uint8_t keyIndex, bool &pressed) {
 
   uint8_t cmd[2] = { REG_KEY_READ_ONE, keyIndex };
   uint8_t val = 0;
-  if (!readRegWithParam(cmd, 2, &val, 1)) return false;
+  if (!readCommand(cmd, 2, &val, 1)) return false;
   pressed = (val != 0);
   return true;
 }
@@ -208,7 +227,7 @@ uint8_t FREEPOET_keypad::readKeyBlock(uint8_t startKey, uint8_t count, uint8_t *
   if (count == 0 || count > PAD_GRID_KEY_BLOCK_MAX || !results) return 0;
 
   uint8_t cmd[3] = { REG_KEY_READ_BLOCK, startKey, count };
-  if (!readRegWithParam(cmd, 3, results, count)) return 0;
+  if (!readCommand(cmd, 3, results, count)) return 0;
   return count;
 }
 
@@ -221,6 +240,16 @@ bool FREEPOET_keypad::readAllKeys(uint8_t results[PAD_GRID_KEY_COUNT]) {
     }
   }
   return true;
+}
+
+bool FREEPOET_keypad::readKeyBitmap(uint8_t bitmap[PAD_GRID_KEY_BITMAP_BYTES]) {
+  if (!bitmap) return false;
+  return readReg(REG_KEY_READ_BITMAP, bitmap, PAD_GRID_KEY_BITMAP_BYTES);
+}
+
+bool FREEPOET_keypad::bitmapIsPressed(const uint8_t *bitmap, uint8_t keyIndex) {
+  if (!bitmap || keyIndex >= PAD_GRID_KEY_COUNT) return false;
+  return ((bitmap[keyIndex / 8] >> (keyIndex % 8)) & 1) != 0;
 }
 
 // ============================================================
@@ -307,25 +336,20 @@ bool FREEPOET_keypad::writeCmd(const uint8_t *data, uint8_t len, bool sendStop) 
 }
 
 bool FREEPOET_keypad::readReg(uint8_t reg, uint8_t *buf, uint8_t len) {
-  // Write register address (repeated-start)
-  if (!writeCmd(&reg, 1, false)) return false;
-
-  uint8_t n = _wire->requestFrom(_addr, len);
-  if (n != len) return false;
-
-  for (uint8_t i = 0; i < len; i++) {
-    buf[i] = _wire->read();
-  }
-  return true;
+  return readCommand(&reg, 1, buf, len);
 }
 
-bool FREEPOET_keypad::readRegWithParam(const uint8_t *cmd, uint8_t cmdLen,
-                                   uint8_t *buf, uint8_t readLen) {
+bool FREEPOET_keypad::readCommand(const uint8_t *cmd, uint8_t cmdLen,
+                                  uint8_t *buf, uint8_t readLen) {
   // Write register + params (repeated-start)
   if (!writeCmd(cmd, cmdLen, false)) return false;
 
   uint8_t n = _wire->requestFrom(_addr, readLen);
-  if (n != readLen) return false;
+  if (n != readLen) {
+    // Drop a short response so it cannot leak into the next read.
+    while (_wire->available()) _wire->read();
+    return false;
+  }
 
   for (uint8_t i = 0; i < readLen; i++) {
     buf[i] = _wire->read();

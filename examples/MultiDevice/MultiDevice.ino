@@ -13,7 +13,7 @@ FREEPOET_keypad padB(0x2E);
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial) { delay(10); }
+  while (!Serial && millis() < 3000) { delay(10); }  // also run without a serial monitor
 
   Serial.println("FREEPOET_keypad Multi-Device Example");
   if (!padA.begin()) {
